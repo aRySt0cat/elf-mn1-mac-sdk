@@ -1,0 +1,5 @@
+module MN1 {
+    header "MN1.h"
+    header "MN1Optics.h"
+    export *
+}
