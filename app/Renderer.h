@@ -10,6 +10,7 @@
 @property (nonatomic) unsigned mode;
 @property (nonatomic) float distanceMM;
 @property (nonatomic) float phase;
+@property (nonatomic) BOOL follows;
 @property (nonatomic, strong) MN1Tracking *tracking;
 @property (nonatomic, readonly) uint64_t presented;
 @property (atomic, readonly) NSString *gpuError;

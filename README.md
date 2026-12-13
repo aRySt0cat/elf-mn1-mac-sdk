@@ -4,7 +4,7 @@ Apple Silicon Mac から Sony ELF-MN1 に、顔の位置に合わせた裸眼立
 
 Unofficial macOS SDK for the Sony ELF-MN1. Read the built-in tracker, render two off-axis views and interleave them for the panel. Includes a native Saturn demo. No Sony runtime or external webcam is needed. [Technical notes in English](docs/Integration.md)
 
-[リリース](https://github.com/aRySt0cat/elf-mn1-mac-sdk/releases) · [C API](Sources/MN1/include/MN1.h) · [Swift API](swift/ELFMN1.swift) · [土星デモ](app/)
+[リリース](https://github.com/aRySt0cat/elf-mn1-mac-sdk/releases) · [C API](Sources/MN1/include/MN1.h) · [Swift API](swift/AdaptiveStereo.swift) · [土星デモ](app/)
 
 ## まず土星を表示する
 
@@ -22,7 +22,7 @@ open build/ELF-MN1.app
 
 3. 正面の約 40〜50 cm から見て、操作パネルで「裸眼3D」と「顔に追従」を選びます。「追従中」と横・縦・距離の値が出れば、頭を動かすと視点が変わります。
 
-操作パネルの約 180 Hz は USB 受信レートです。実機での 4K 描画は約 60 fps でした。センサーの位置が 180 ms 以上途切れると固定視点に戻り、安定した位置を 3 回連続で受信すると追従を再開します。「視聴距離」は固定時に使います。
+操作パネルの約 180 Hz は USB 受信レートです。実機での 4K 描画は約 60 fps でした。追従中は左右の目の位置から画素ごとに RGB の振り分けを計算します。土星デモでは最後の有効な位置から 85 ms 経つと視差を約 150 ms かけて弱め、再検出すると約 190 ms かけて戻します。顔を検出できないときも立体で表示したい場合は「顔に追従」を外し「視聴距離」を設定します。
 
 ### 二重に見えるとき
 
@@ -34,7 +34,7 @@ Xcode の「Add Package Dependencies」でこのリポジトリの URL を指定
 
 ```swift
 // dependencies
-.package(url: "https://github.com/aRySt0cat/elf-mn1-mac-sdk.git", from: "0.3.0")
+.package(url: "https://github.com/aRySt0cat/elf-mn1-mac-sdk.git", from: "0.4.0")
 // Target.dependencies
 .product(name: "ELFMN1", package: "elf-mn1-mac-sdk")
 ```
@@ -42,14 +42,21 @@ Xcode の「Add Package Dependencies」でこのリポジトリの URL を指定
 ```swift
 import ELFMN1
 
-let viewport = try Panel.viewport()             // 1380, 0, 1080, 2160
-let head = Viewpoint(x: 20, y: 10, z: 400)      // mm
-let mask = try head.mask()
-let left = Viewpoint(x: head.x - 31.5, y: head.y, z: head.z)
-let projection = try left.projection()         // Metal, 0...1
+// 初期化時に作り、フレーム間で保持
+let stream = try EyeStream()
+var stereo = AdaptiveStereo()
+stereo.halfDepth = 30  // モデルの Z 範囲が −30 〜 +30 mm の例
+
+// 毎フレーム、左右共通のサンプルを 1 回だけ使用
+let frame = try stereo.frame(stream.snapshot())
+let left = try frame.leftCamera.projection()
+let right = try frame.rightCamera.projection()
+let mask = frame.mask
 ```
 
-センサーを使う場合は [HeadPose](examples/HeadPose/main.swift) のように `HeadTracker` を 1 回開き、ワーカースレッド上で `try tracker.read()` を繰り返します。取得できた `Viewpoint` を描画側へ渡します。未検出時の戻り値は `nil` です。別のアプリで IF3 を使う前に `tracker.close()` を呼びます。
+[HeadPose](examples/HeadPose/main.swift) は USB 読み取りと再接続をバックグラウンドで行います。描画には左右のカメラ位置を使い、それぞれの負の位置でビューを平行移動します。最後の合成には実際の両目から計算した `mask` を渡します。表示終了時に `stream.close()` でセンサーを解放します。
+
+`strength` は 0〜1、`depth` はモデル中心の Z 座標、`halfDepth` は奥行きの半分です。画面周辺の二重像を抑えるには、モデルの頂点に Metal の `mn1_limited_vertex` または SceneKit の `AdaptiveStereo.sceneKitModifier` を使います。[導入手順](docs/Integration.md) にシェーダーへの渡し方を記載しています。既存の `HeadTracker` と `Viewpoint.mask()` も利用できます。
 
 ```sh
 swift run head-pose --offline   # 実機なしで画面領域とマスクを確認
@@ -73,7 +80,7 @@ xcrun clang -ISources/MN1/include examples/pose.c -Lbuild -lMN1 \
 
 | コマンド | 内容 |
 | --- | --- |
-| `swift test` | 画面領域、マスク、視点の投影 |
+| `swift test` | 画面領域、マスク、視点の投影、追従ロスと視差制限 |
 | `make check` | 実機なしで USB フレーム処理、追従、再接続と CPU / Metal の画素判定を検査。Metal 対応 Mac が必要 |
 | `./build/mn1 ports` | 本体のシリアル端子を列挙 |
 | `./build/mn1 probe` | 機種名の応答を検証 |

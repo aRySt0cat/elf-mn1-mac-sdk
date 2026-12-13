@@ -9,9 +9,13 @@ VIEWER = $(CONTENTS)/MacOS/MN1Viewer
 .PHONY: all check verify
 all: $(CONTENTS)/_CodeSignature/CodeResources $(BUILD)/mn1
 
-$(LIB): Sources/MN1/serial.c Sources/MN1/sensor.c Sources/MN1/optics.c Sources/MN1/descriptor.m Sources/MN1/display.m Sources/MN1/include/MN1.h Sources/MN1/include/MN1Optics.h
+SDK_SRC = Sources/MN1/serial.c Sources/MN1/sensor.c Sources/MN1/optics.c Sources/MN1/descriptor.m Sources/MN1/display.m \
+          Sources/MN1/adaptive.c Sources/MN1/lens.c Sources/MN1/stream.c
+SDK_HEADERS = Sources/MN1/include/MN1.h Sources/MN1/include/MN1Optics.h
+
+$(LIB): $(SDK_SRC) $(SDK_HEADERS) Makefile
 	@mkdir -p $(BUILD)
-	$(CC) $(FLAGS) -std=c11 -dynamiclib Sources/MN1/serial.c Sources/MN1/sensor.c Sources/MN1/optics.c Sources/MN1/descriptor.m Sources/MN1/display.m \
+	$(CC) $(FLAGS) -std=c11 -dynamiclib $(SDK_SRC) \
 	    -framework AppKit -framework CoreGraphics -framework CoreFoundation -framework IOKit \
 	    -install_name @rpath/libMN1.dylib -o $@
 
@@ -43,12 +47,16 @@ $(BUILD)/panel-check: tests/panel.m Sources/MN1/include/MN1.h app/Frame.h $(LIB)
 $(BUILD)/sensor-check: tests/sensor.c Sources/MN1/include/MN1.h $(LIB)
 	$(CC) $(FLAGS) -std=c11 $< -L$(BUILD) -lMN1 -Wl,-rpath,@executable_path -o $@
 
-$(BUILD)/tracking-check: tests/tracking.m app/Tracking.m app/Tracking.h Sources/MN1/sensor.c Sources/MN1/include/MN1.h
+$(BUILD)/tracking-check: tests/tracking.m app/Tracking.m app/Tracking.h Sources/MN1/sensor.c Sources/MN1/adaptive.c Sources/MN1/stream.c $(SDK_HEADERS)
 	@mkdir -p $(BUILD)
-	$(CC) $(FLAGS) tests/tracking.m app/Tracking.m Sources/MN1/sensor.c -framework Foundation -framework QuartzCore -o $@
+	$(CC) $(FLAGS) tests/tracking.m app/Tracking.m Sources/MN1/sensor.c Sources/MN1/adaptive.c Sources/MN1/stream.c -framework Foundation -framework QuartzCore -o $@
 
-check: $(BUILD)/panel-check $(BUILD)/sensor-check $(BUILD)/tracking-check $(CONTENTS)/_CodeSignature/CodeResources
+$(BUILD)/adaptive-check: tests/adaptive.c $(LIB)
+	$(CC) $(FLAGS) -std=c11 $< -L$(BUILD) -lMN1 -Wl,-rpath,@executable_path -o $@
+
+check: $(BUILD)/panel-check $(BUILD)/adaptive-check $(BUILD)/sensor-check $(BUILD)/tracking-check $(CONTENTS)/_CodeSignature/CodeResources
 	$(BUILD)/sensor-check
+	$(BUILD)/adaptive-check
 	$(BUILD)/tracking-check
 	$< $(CONTENTS)/Resources/Scene.metal
 

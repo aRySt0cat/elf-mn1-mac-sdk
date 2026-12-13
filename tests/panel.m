@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#define MN1_OPTICS_IMPLEMENTATION
 #import "MN1.h"
 #import "Frame.h"
 #include <math.h>
@@ -41,20 +42,23 @@ static BOOL checkStereo(id<MTLDevice> gpu, id<MTLCommandQueue> queue,
     double centroid[2][2] = {0};
     for (int test=0; test<8; test++) {
         Frame frame = { .size = {W,H}, .mode = test==3 ? MN1StereoLabels : MN1Stereo,
-                        .hasImage = test<6, .panelLeft = X, .panelWidth = P,
-                        .distanceMM = test==2 ? 600 : MN1DefaultDistanceMM };
-        if (test>=4) frame.headMM = test%2 ? (MN1Size){85,72} : (MN1Size){-85,-72};
+                        .hasImage = test<6, .panelLeft = X, .panelWidth = P };
+        MN1Size head = {0,0};
+        if (test>=4) head = test%2 ? (MN1Size){85,72} : (MN1Size){-85,-72};
         float shift = test==1 ? 0.5f : test==2 ? -0.17f : 0;
         MN1Optics optics;
-        MN1Position viewer = {frame.headMM.x,frame.headMM.y,frame.distanceMM};
-        if (mn1_view_optics(viewer,shift,&optics) || mn1_pack_optics(&optics,&frame.mask)) return NO;
+        MN1Position viewer = {head.x,head.y,test==2 ? 600 : MN1DefaultDistanceMM};
+        float dy=test>=4 ? 4 : 0, dz=test>=4 ? 7 : 0;
+        frame.cameras=(MN1Eyes){{head.x-31.5f,head.y-dy,viewer.z-dz},{head.x+31.5f,head.y+dy,viewer.z+dz}};
+        if (mn1_adaptive_mask(frame.cameras,shift,&frame.mask)) return NO;
+        if (mn1_view_optics(viewer,shift,&optics)) return NO;
         if (test == 0) o = optics;
         if (test == 1 && (fabsf(optics.red-o.red-.5f) > 1e-5f ||
             fabsf(optics.green-o.green-.5f) > 1e-5f ||
             fabsf(optics.blue-o.blue-.5f) > 1e-5f)) return NO;
         if (test == 2 && !(optics.cycles_x < o.cycles_x && optics.cycles_y > o.cycles_y))
             return NO;
-        if (mn1_weave_rgba(&optics,(void *)left,(void *)right,P*4,(void *)cpu,P*4)) return NO;
+        if (mn1_weave_adaptive_rgba(&frame.mask,(void *)left,(void *)right,P*4,(void *)cpu,P*4)) return NO;
         MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
         pass.colorAttachments[0].texture = target;
         pass.colorAttachments[0].storeAction = MTLStoreActionStore;
@@ -102,12 +106,25 @@ static BOOL checkStereo(id<MTLDevice> gpu, id<MTLCommandQueue> queue,
                           (((got>>8)&255)<47 ? 0xff00 : 0) |
                           (((got>>16)&255)>90 ? 0xff0000 : 0);
                 }
-                mismatches += got != expected;
+                if (got!=expected) {
+                    ++mismatches;
+                    MN1Mask c=frame.mask.carrier;
+                    MN1RGB f=mn1_residual(frame.mask,x+.5f,y+.5f);
+                    uint32_t offsets[]={c.red,c.green,c.blue};
+                    for (int k=0;k<3;k++) if ((got^expected)&(255u<<(8*k))) {
+                        uint32_t phase=x*c.step_x+y*c.step_y+0x40000000u+offsets[k];
+                        double cycles=phase/4294967296.0+f[k];
+                        // Only tolerate a difference within 1 ppm of an eye boundary.
+                        if (fabs(remainder(cycles,.5))>1e-6) return NO;
+                    }
+                    if ((got^expected)&0xff000000u) return NO;
+                }
             }
         }
         printf("mode %u, eye centre (%.0f,%.0f,%.0f) mm, phase %+.2f: %d CPU/GPU differences\n",
                frame.mode,viewer.x,viewer.y,viewer.z,shift,mismatches);
-        if (mismatches || abs(redOn-N/2) > N/500 || different<N/3) return NO;
+        // A near-boundary subpixel can round differently with fast GPU rsqrt.
+        if (mismatches>N/50000 || abs(redOn-N/2) > N/500 || different<N/3) return NO;
     }
     printf("satellite projection (%.1f, %.1f) -> (%.1f, %.1f) px\n",
         centroid[0][0],centroid[0][1],centroid[1][0],centroid[1][1]);

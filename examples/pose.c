@@ -1,25 +1,37 @@
 #include "MN1.h"
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 int main(void) {
-    MN1Tracker *tracker = NULL;
-    int status = mn1_tracker_open(&tracker);
-    unsigned valid = 0;
-    for (int i = 0; !status && i < 180; ++i) {
-        MN1Sample sample;
-        int n = mn1_tracker_read(tracker, &sample, 35);
-        if (n < 0) { status = n; break; }
-        MN1Position centre;
-        if (n && mn1_sample_position(&sample, &centre) == 1) {
-            MN1Optics optics;
-            status = mn1_view_optics(centre, 0, &optics);
-            if (!status && valid++ % 30 == 0)
-                printf("Eye centre %.1f %.1f %.1f mm\n", centre.x, centre.y, centre.z);
+    MN1Stream *stream = NULL;
+    int status = mn1_stream_start(&stream);
+    MN1ViewState state = {0};
+    MN1ViewOptions options = mn1_view_defaults();
+    options.half_depth_mm = 30; // World Z ranges from -30 to +30 mm.
+    unsigned ticks = 0, tracked = 0;
+    double start = mn1_now();
+    while (!status && mn1_now() - start < 5) {
+        MN1StreamState sample = mn1_stream_snapshot(stream, NULL);
+        MN1StereoFrame frame;
+        MN1AdaptiveMask mask;
+        MN1Projection left, right;
+        status = mn1_update_view(&state, &sample.pose, mn1_now(), options, &frame);
+        if (!status) status = mn1_adaptive_mask(frame.eyes, 0, &mask);
+        if (!status) status = mn1_eye_projection(frame.cameras.left, 1, 2000, 1, &left);
+        if (!status) status = mn1_eye_projection(frame.cameras.right, 1, 2000, 1, &right);
+        if (status) break;
+        // Render both eyes at one time, then interleave using mask.
+        tracked += frame.tracking;
+        if (ticks++ % 15 == 0) {
+            if (sample.error) fprintf(stderr, "Retrying USB (%s)\n", strerror(-sample.error));
+            else printf("%.0f Hz, tracking %d, stereo %.2f, RGB bits %d\n",
+                sample.rate, frame.tracking, frame.factor, mn1_adaptive_channels(&mask, 540, 1080));
         }
+        usleep(16667);
     }
-    mn1_tracker_close(tracker);
+    mn1_stream_stop(stream);
     if (status) fprintf(stderr, "ELF-MN1: %s\n", strerror(-status));
-    else if (!valid) puts("No face detected.");
+    else printf("Tracked %u of %u render frames.\n", tracked, ticks);
     return status != 0;
 }

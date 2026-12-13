@@ -42,25 +42,30 @@ static BOOL waitUntil(BOOL (^condition)(void), int ms) {
     return condition();
 }
 
+static MN1Position current(MN1Tracking *worker) {
+    MN1Pose p=worker.state.pose;
+    return mn1_pose_is_current(&p,mn1_now()) ? p.head : (MN1Position){0};
+}
+
 int main(void) { @autoreleasepool {
     MN1Tracking *worker=[MN1Tracking new];
     atomic_store(&pattern,-40);
     [worker start];
-    assert(waitUntil(^BOOL{ return worker.state.head.x < -35; },500));
+    assert(waitUntil(^BOOL{ return current(worker).x < -35; },500));
     atomic_store(&pattern,70);
-    assert(waitUntil(^BOOL{ return worker.state.head.x > 65; },500));
+    assert(waitUntil(^BOOL{ return current(worker).x > 65; },500));
     atomic_store(&pattern,1);
     usleep(45000);
-    assert(worker.state.head.z==440);
-    assert(waitUntil(^BOOL{ return worker.state.head.z==0; },350));
+    assert(current(worker).z==440);
+    assert(waitUntil(^BOOL{ return current(worker).z==0; },350));
     atomic_store(&pattern,2);
-    assert(waitUntil(^BOOL{ return worker.state.unrecognized && worker.state.head.z==0; },300));
+    assert(waitUntil(^BOOL{ return worker.state.unrecognized && current(worker).z==0; },300));
     atomic_store(&pattern,3);
-    assert(waitUntil(^BOOL{ return worker.state.error==-ENODEV && worker.state.head.z==0; },300));
+    assert(waitUntil(^BOOL{ return worker.state.error==-ENODEV && current(worker).z==0; },300));
     atomic_store(&pattern,28);
-    assert(waitUntil(^BOOL{ return worker.state.head.x==28; },1650));
+    assert(waitUntil(^BOOL{ return current(worker).x==28; },1650));
     [worker stop];
-    assert(worker.state.head.z==0 && waitUntil(^BOOL{ return !atomic_load(&connected); },200));
+    assert(current(worker).z==0 && waitUntil(^BOOL{ return !atomic_load(&connected); },200));
     puts("tracking worker: test poses, brief occlusion, loss, invalid samples, reconnect and stop OK");
     return 0;
 } }

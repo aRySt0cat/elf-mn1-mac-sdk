@@ -17,9 +17,9 @@ typedef struct {
     unsigned int mode;
     unsigned int hasImage;
     float panelLeft, panelWidth;
-    float distanceMM;
-    MN1Size headMM;
-    MN1Mask mask;
+    unsigned int monoImage;
+    MN1Eyes cameras;
+    MN1AdaptiveMask mask;
 } Frame;
 
 enum {

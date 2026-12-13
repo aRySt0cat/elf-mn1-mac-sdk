@@ -142,11 +142,11 @@ float3 eyeImage(float2 uv, bool right, constant Frame &frame, texture2d<float> s
         float2 local = (uv-0.5)*scale+0.5;
         if (any(local<0) || any(local>1)) return float3(0);
         float halfTexel = 1.0 / stereoImage.get_width();
-        local.x = (clamp(local.x,halfTexel,1-halfTexel) + float(right))*0.5;
+        local.x = (clamp(local.x,halfTexel,1-halfTexel) + float(right && !frame.monoImage))*0.5;
         return stereoImage.sample(filtering,local).rgb;
     }
-    float eyeX = frame.mode == MN1Mono ? 0 : (right ? 31.5 : -31.5);
-    return planetScene(uv, frame.headMM + float2(eyeX,0), frame.distanceMM, frame.time);
+    MN1Position eye=right ? frame.cameras.right : frame.cameras.left;
+    return planetScene(uv,float2(eye.x,eye.y),eye.z,frame.time);
 }
 
 fragment float4 panelFragment(float4 position [[position]],
@@ -165,13 +165,10 @@ fragment float4 panelFragment(float4 position [[position]],
     if (frame.mode == MN1Stereo || frame.mode == MN1StereoLabels) {
         // Both eyes cover the entire aperture. The precision of the phase
         // depends on evaluating it in physical pixel coordinates, before RGB mixing.
-        constant MN1Mask &o = frame.mask;
-        uint2 pixel = uint2(panel);
-        uint phase = pixel.x * o.step_x + pixel.y * o.step_y + 0x40000000u;
-        uint3 subpixel = phase + uint3(o.red, o.green, o.blue);
+        bool3 useRight=mn1_right_channels(frame.mask,uint2(panel));
         float3 left = eyeImage(uv, false, frame, stereoImage);
         float3 right = eyeImage(uv, true, frame, stereoImage);
-        return float4(select(left, right, subpixel >= 0x80000000u), 1);
+        return float4(select(left,right,useRight), 1);
     }
     bool right = frame.mode != MN1Mono && uv.x >= 0.5;
     if (frame.mode != MN1Mono) uv.x = fract(uv.x * 2);

@@ -108,7 +108,7 @@ static BOOL sessionLocked(void) {
     }
     NSStackView *distanceRow = [NSStackView stackViewWithViews:@[_distanceLabel,_distance,reset]];
     NSStackView *phaseRow = [NSStackView stackViewWithViews:@[_phaseLabel,_phase,_swap]];
-    _guide = [NSTextField wrappingLabelWithString:@"「3D位置合わせ」で左目に赤い L、右目に青い R が見えるよう調整し、「裸眼3D」に戻します。顔が見つからない間は、設定した視聴距離を使います。"];
+    _guide = [NSTextField wrappingLabelWithString:@"「3D位置合わせ」で左目に赤い L、右目に青い R が見えるよう調整し、「裸眼3D」に戻します。追従中に顔を見失うと視差が弱まります。固定視点で見るには「顔に追従」を外します。"];
     _guide.font = [NSFont systemFontOfSize:12];
     _guide.textColor = NSColor.secondaryLabelColor;
     [_guide.widthAnchor constraintEqualToConstant:458].active = YES;
@@ -160,6 +160,7 @@ static BOOL sessionLocked(void) {
     if (!_tracking) return;
     BOOL enabled=_follow.state==NSControlStateValueOn;
     if (sender) [NSUserDefaults.standardUserDefaults setBool:!enabled forKey:@"ManualViewOnly"];
+    _renderer.follows=enabled;
     [_tracking stop];
     _sensorStatus.stringValue=enabled ? @"センサーを確認中…" : @"固定視点";
     if (enabled && _output && !_probing && _replyBytes) [_tracking start];
@@ -168,15 +169,17 @@ static BOOL sessionLocked(void) {
 - (BOOL)refreshTracking {
     if (!_tracking || _follow.state!=NSControlStateValueOn) return NO;
     MN1TrackingState s=_tracking.state;
-    if (!_replyBytes && !_probing) _sensorStatus.stringValue=@"USB 未確認　固定視点で表示";
+    BOOL current=mn1_pose_is_current(&s.pose,mn1_now());
+    if (!_replyBytes && !_probing) _sensorStatus.stringValue=@"USB 未確認";
+    else if (s.error==-ETIMEDOUT) _sensorStatus.stringValue=@"受信停止　再試行中。続く場合は本体の電源を入れ直してください";
     else if (s.error) _sensorStatus.stringValue=s.error==-EBUSY ? @"センサー使用中　再試行しています" :
         @"センサーの再接続を待っています";
-    else if (s.head.z>0) _sensorStatus.stringValue=[NSString stringWithFormat:
-        @"追従中　横 %+.0f  縦 %+.0f  距離 %.0f mm　%.0f Hz",s.head.x,s.head.y,s.head.z,s.rate];
-    else if (s.unrecognized) _sensorStatus.stringValue=@"位置を判定できません　固定視点で表示";
+    else if (current) _sensorStatus.stringValue=[NSString stringWithFormat:
+        @"追従中　横 %+.0f  縦 %+.0f  距離 %.0f mm　%.0f Hz",s.pose.head.x,s.pose.head.y,s.pose.head.z,s.rate];
+    else if (s.unrecognized) _sensorStatus.stringValue=@"位置を判定できません";
     else if (s.rate>0) _sensorStatus.stringValue=[NSString stringWithFormat:@"顔を待っています　ELF センサー %.0f Hz",s.rate];
     else _sensorStatus.stringValue=@"センサーを確認中…";
-    return s.head.z>0;
+    return current;
 }
 
 - (void)probe {
@@ -225,7 +228,10 @@ static BOOL sessionLocked(void) {
         }
         BOOL follow=[self refreshTracking];
         _videoStatus.stringValue = [NSString stringWithFormat:@"SR Display MN　%.0f × %.0f px　%@",size.width,size.height,
-                                    stereo ? (follow ? @"顔追従 3D" : @"固定視点 3D") : @"表示中"];
+                                    stereo ? (follow ? @"顔追従 3D" :
+                                        _follow.state==NSControlStateValueOn ?
+                                        (_renderer.mode==MN1StereoLabels ? @"位置合わせ" : @"顔を待機中") :
+                                        @"固定視点 3D") : @"表示中"];
         if (self.verify && count >= _lastStage + 30) {
             printf("display=%u drawable=%.0fx%.0f mode=%u presented=%llu\n",_display,size.width,size.height,
                    _renderer.mode,count);
@@ -295,6 +301,7 @@ static BOOL sessionLocked(void) {
     _renderer = [[MN1Renderer alloc] initWithView:_view display:target error:&error];
     if (!_renderer) { [self failure:error.localizedDescription ?: @"Metalレンダラーの作成に失敗しました。"]; return; }
     _renderer.tracking=_tracking;
+    _renderer.follows=_follow.state==NSControlStateValueOn;
     _stage = 0;
     if (self.verify) _renderer.mode = self.diagnosticMode ?: verification[0];
     else {

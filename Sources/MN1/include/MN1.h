@@ -70,7 +70,6 @@ int mn1_optics(float distance_mm, float phase, MN1Optics *result);
 
 /* Cyclopean eye relative to the centre of the display, in mm. Axes are
    right, up and out from the panel toward the viewer, not desk coordinates. */
-typedef struct { float x, y, z; } MN1Position;
 int mn1_view_optics(MN1Position head, float phase, MN1Optics *result);
 
 /* Column-major asymmetric projection for one eye, camera looking along -Z
@@ -82,7 +81,6 @@ int mn1_eye_projection(MN1Position eye, float near_mm, float far_mm,
 
 /* Measured eye centres in display coordinates (mm). Each function returns
    1 for a usable pose, 0 when absent, negative for an invalid sample. */
-typedef struct { MN1Position left, right; } MN1Eyes;
 int mn1_sample_eyes(const MN1Sample *sample, MN1Eyes *eyes);
 int mn1_sample_position(const MN1Sample *sample, MN1Position *position);
 
@@ -104,6 +102,78 @@ int mn1_pack_optics(const MN1Optics *optics, MN1Mask *mask);
    at exactly 1:1 pixel scale. The output alpha is opaque. */
 int mn1_weave_rgba(const MN1Optics *optics, const uint8_t *left, const uint8_t *right,
                    int source_stride, uint8_t *output, int output_stride);
+
+/* Adaptive stereo. All timestamps use the same monotonic clock, in seconds.
+   span is a full right-minus-left vector, velocity is in mm/s. */
+typedef struct {
+    MN1Position head, span, velocity;
+    double updated;
+} MN1Pose;
+typedef struct { MN1Filter mid; MN1Pose pose; } MN1EyeFilter;
+typedef struct {
+    MN1Position head, span;
+    float visibility;
+    double last;
+} MN1ViewState;
+
+typedef struct {
+    float fixed_distance_mm, strength, depth_mm, half_depth_mm;
+    int follows;
+} MN1ViewOptions;
+typedef struct {
+    MN1Position head;
+    MN1Eyes eyes;       /* predicted physical eyes, for optical steering */
+    MN1Eyes cameras;    /* virtual eyes, for projection and scene rendering */
+    float factor;       /* virtual baseline / real baseline */
+    int tracking;
+} MN1StereoFrame;
+
+double mn1_now(void);
+/* Zero the filter on connection. Returns 1 on acquisition, 0 while settling,
+   or a negative errno for a malformed pair or timestamp. */
+int mn1_filter_eyes(MN1EyeFilter *filter, MN1Eyes eyes, double seconds, MN1Pose *out);
+int mn1_pose_is_current(const MN1Pose *pose, double seconds);
+
+/* Optional background reader. Opening, retries and filtering run off the UI
+   thread. Snapshot returns a copy, with raw data only when latest is non-NULL.
+   Do not call stop concurrently with snapshot. Stop joins the reader. */
+typedef struct MN1Stream MN1Stream;
+typedef struct {
+    MN1Pose pose;
+    double received;
+    float rate;
+    int error, unrecognized;
+} MN1StreamState;
+int mn1_stream_start(MN1Stream **out);
+MN1StreamState mn1_stream_snapshot(MN1Stream *stream, MN1Sample *latest);
+void mn1_stream_stop(MN1Stream *stream);
+
+/* Start with a zeroed view state and call for every presented frame, even
+   with no face (NULL pose). Options default to tracking at strength 1. */
+MN1ViewOptions mn1_view_defaults(void);
+int mn1_update_view(MN1ViewState *state, const MN1Pose *pose, double seconds,
+                    MN1ViewOptions options, MN1StereoFrame *frame);
+float mn1_depth_factor(MN1Position span, float distance_mm, float depth_mm,
+                       float half_depth_mm, float strength);
+
+/* Optical mask uses physical eyes, independent of the virtual baseline.
+   Phase is in cycles. The returned top/middle/bottom offsets can be tuned. */
+int mn1_adaptive_mask(MN1Eyes eyes, float phase, MN1AdaptiveMask *mask);
+/* Panel-local (x,y). Bits 0,1,2 indicate right-eye R,G,B, or negative errno. */
+int mn1_adaptive_channels(const MN1AdaptiveMask *mask, int x, int y);
+int mn1_weave_adaptive_rgba(const MN1AdaptiveMask *mask, const uint8_t *left,
+                            const uint8_t *right, int source_stride,
+                            uint8_t *output, int output_stride);
+/* Nine-row monocular alignment chart. Returns phase offsets in cycles. */
+float mn1_phase_for_row(int row);
+float mn1_paired_phase(int left_row, int right_row);
+
+/* Soft per-vertex disparity limit. Supply virtual cameras and the world-space
+   point. The resulting pair is projected onto the panel plane (Z=0, mm). */
+int mn1_limit_disparity(MN1Eyes cameras, MN1Position point, MN1Eyes *projected);
+/* UTF-8 SceneKit geometry shader modifier. Set mn1HeadLimit to the centre
+   (xyz in mm) with w=1 to enable, w=0 to bypass. No SceneKit dependency. */
+const char *mn1_scenekit_modifier(void);
 
 #ifdef __cplusplus
 }
